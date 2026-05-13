@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Indoor Map + Barcode + Cart + Invoice</title>
+  
+<link rel="stylesheet" href="style.css">
+
+  <!-- Leaflet CSS -->
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  </head>
+
+<body>
+  <div id="toastContainer" class="toastContainer"></div>
+
+
+  <!-- Libraries أولاً -->
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <!-- Firebase SDK (Compat for simple integration) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+  <script src="firebase-config.js"></script>
+
+  <!-- JavaScript تبعك آخر اشي -->
+
+
+  <!-- Login Modal (Demo OTP) -->
+  <div class="modalBack" id="loginModal">
+    <div class="modal">
+      <h3>تسجيل دخول</h3>
+      <p>نسخة تجريبية: الكود يظهر داخل الصفحة بدل SMS (الـ SMS الحقيقي يحتاج Backend).</p>
+
+      <div class="field">
+        <label>رقم الهاتف</label>
+        <input id="phone" placeholder="مثال: 0591234567" inputmode="tel" />
+      </div>
+
+      <div id="recaptcha-container" style="margin-bottom:10px;"></div>
+
+      <div class="row">
+        <button class="btn primary" id="sendOtp" type="button">إرسال الكود</button>
+        <button class="btn" id="skipLogin" type="button">دخول تجريبي</button>
+      </div>
+
+      <div id="otpBox" style="display:none; margin-top:12px;">
+        <div class="field">
+          <label>أدخل الكود</label>
+          <input id="otp" placeholder="000000" inputmode="numeric" />
+        </div>
+        <div class="row">
+          <button class="btn success" id="verifyOtp" type="button">تحقق</button>
+        </div>
+        <p class="hint" id="otpHint"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin PIN Modal -->
+  <div class="modalBack" id="adminModal">
+    <div class="modal">
+      <h3>دخول الإدارة</h3>
+      <p>للوصول للإدارة: اضغط مطولاً على العنوان ثم أدخل PIN.</p>
+      <div class="field">
+        <label>Admin PIN</label>
+        <input id="adminPin" placeholder="****" inputmode="numeric" />
+      </div>
+      <div class="row">
+        <button class="btn success" id="adminLogin" type="button">دخول</button>
+        <button class="btn" id="adminCancel" type="button">إلغاء</button>
+      </div>
+      <p class="hint">لتغيير الـ PIN عدّل المتغير <code>ADMIN_PIN</code>.</p>
+    </div>
+  </div>
+
+  <!-- Add To Cart Modal -->
+  <div class="modalBack" id="cartModal">
+    <div class="modal">
+      <h3>تفاصيل المنتج وتاريخ الانتهاء</h3>
+      <p id="cartInfo" style="margin:0 0 12px; color: var(--muted); font-size:13px;"></p>
+
+      <div class="row" style="margin-bottom:10px;">
+        <span class="chip" id="cartSku">Barcode: -</span>
+        <span class="chip" id="cartPrice">السعر: -</span>
+      </div>
+
+      <div class="row" style="align-items:center; margin-bottom: 10px;">
+        <span class="chip">الكمية</span>
+        <button class="btn mini" id="qtyMinus" type="button">-</button>
+        <span class="chip" id="qtyVal" style="min-width: 52px; justify-content:center;">1</span>
+        <button class="btn mini" id="qtyPlus" type="button">+</button>
+      </div>
+
+      <div class="row">
+        <button class="btn success" id="addToCartBtn" type="button">إضافة إلى الفاتورة</button>
+        <button class="btn warning" id="noExpiryBtn" type="button">المنتج لا يلزمه تاريخ انتهاء</button>
+        <button class="btn" id="cartCancelBtn" type="button">إلغاء</button>
+      </div>
+
+      <div class="field">
+        <label>تاريخ انتهاء المنتج (اختياري)</label>
+        <input id="expiryDateInput" type="date" />
+      </div>
+
+      <div class="field">
+        <label>رقم الهاتف المرتبط بالحساب للتنبيه SMS</label>
+        <input id="expiryPhoneInput" placeholder="سيتم استخدام رقم تسجيل الدخول تلقائيًا" inputmode="tel" readonly />
+      </div>
+
+      <p class="hint">إذا كان المنتج يحتاج تاريخ انتهاء، أدخل التاريخ ثم اضغط إضافة إلى الفاتورة. إذا لا يحتاج تاريخ انتهاء، اضغط زر المنتج لا يلزمه تاريخ انتهاء.</p>
+    </div>
+  </div>
+
+  <div class="app">
+    <!-- CONTROLS -->
+    <aside class="controls">
+      <div class="brand" id="brandArea" title="اضغط مطولاً للدخول للإدارة">
+        <div>
+          <h1>نظام خريطة متجر + باركود + عربة + فاتورة</h1>
+          <div class="hint">بحث/مسح ➜ تحديد موقعك ➜ تحديد كمية ➜ إضافة للعربة ➜ فاتورة</div>
+        </div>
+        <span class="pill" id="modeBadge">الوضع: مستخدم</span>
+      </div>
+
+      <div class="nav">
+        <button class="tab active" id="tabMap" type="button">الخريطة</button>
+        <button class="tab" id="tabScan" type="button">الكاميرا</button>
+        <button class="tab" id="tabBill" type="button">الفاتورة</button>
+      </div>
+
+      <!-- USER SEARCH (يختفي في صفحة الفاتورة) -->
+      <div class="section" id="userSearchSection">
+        <h2>بحث المستخدم</h2>
+
+        <div class="field">
+          <label>بحث بالاسم أو الباركود</label>
+          <input id="q" placeholder="مثال: حليب أو 629100..." />
+        </div>
+
+        <div class="row">
+          <button class="btn primary" id="go" type="button">بحث</button>
+        </div>
+
+        <div class="row" style="margin-top:10px;">
+          <button class="btn success" id="arrivedProductBtn" type="button" style="display:none;">تم الوصول إلى المنتج</button>
+        </div>
+
+        <p class="hint">بعد اختيار المنتج سيتم رسم المسار، وعند الوصول اضغط زر "تم الوصول إلى المنتج" لإضافته للفاتورة.</p>
+      </div>
+
+      <!-- ADMIN PRODUCTS (Hidden by default) -->
+      <div class="section admin-only" style="display:none;">
+        <h2>إدارة المنتجات</h2>
+
+        <div class="field">
+          <label>Barcode (إجباري)</label>
+          <input id="sku" placeholder="629100..." inputmode="numeric" />
+        </div>
+
+        <div class="field">
+          <label>اسم المنتج (إجباري)</label>
+          <input id="pname" placeholder="مثال: حليب" />
+        </div>
+
+        <div class="field">
+          <label>سعر المنتج (إجباري)</label>
+          <input id="pprice" placeholder="مثال: 7.5" inputmode="decimal" />
+        </div>
+
+        <div class="row">
+          <button class="btn success" id="addProduct" type="button">إضافة منتج (اضغط على الخريطة)</button>
+          <button class="btn primary" id="adminFind" type="button">بحث (اسم/باركود)</button>
+          <button class="btn warning" id="editProductBtn" type="button">تعديل المنتج المحدد</button>
+          <button class="btn danger" id="deleteProductBtn" type="button">حذف المنتج المحدد</button>
+          <button class="btn mini" id="cancelEditProductBtn" type="button" style="display:none;">إلغاء التعديل</button>
+        </div>
+        <p class="hint" id="editProductHint">للتعديل: ابحث عن المنتج أولاً، عدّل الاسم أو السعر، ثم اضغط تعديل. لتعديل الموقع اضغط تعديل ثم اختر المكان الجديد على الخريطة.</p>
+
+        <hr class="divider">
+
+        <div class="row">
+          <button class="btn mini success" id="saveProducts" type="button">حفظ المنتجات</button>
+          <button class="btn mini" id="loadProducts" type="button">تحميل المنتجات</button>
+          <button class="btn mini danger" id="clearProducts" type="button">مسح المنتجات</button>
+        </div>
+
+        <input id="delQuery" type="hidden" />
+        <p class="hint">ابحث عن المنتج أولاً، ستظهر بياناته في الخانات، ثم يمكنك تعديله أو حذفه.</p>
+      </div>
+
+      <div class="section admin-only" style="display:none;">
+        <h2>إدارة</h2>
+        <div class="row">
+          <button class="btn danger" id="adminLogout" type="button">خروج من الإدارة</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN -->
+    <main class="main">
+      <div class="topbar">
+        <div class="badge" id="statusText">جاهز</div>
+        <div class="badge" id="buildModeText">وضع الممرات: متوقف</div>
+      </div>
+
+      <div class="content">
+        <!-- MAP PAGE -->
+        <section class="page active" id="pageMap">
+          <!-- Admin: Graph tools قريب من الخريطة -->
+          <div class="card admin-only" style="display:none; margin-bottom:10px;">
+            <h2 style="margin:0 0 10px; font-size:16px;">إدارة شبكة الممرات</h2>
+
+            <div class="row">
+              <button class="btn mini" id="addNode" type="button">أضف نقطة</button>
+              <button class="btn mini" id="addEdge" type="button">اربط نقطتين</button>
+              <button class="btn mini danger" id="deleteNode" type="button">حذف نقطة</button>
+              <button class="btn mini" id="stopMode" type="button">إيقاف</button>
+            </div>
+
+            <hr class="divider">
+
+            <div class="row">
+              <button class="btn mini success" id="saveGraph" type="button">حفظ الشبكة</button>
+              <button class="btn mini" id="loadGraph" type="button">تحميل الشبكة</button>
+              <button class="btn mini danger" id="clearGraph" type="button">مسح الشبكة</button>
+            </div>
+
+            <p class="hint">لا توجد تنبيهات منبثقة.</p>
+          </div>
+
+          <div id="map"></div>
+        </section>
+
+        <!-- SCAN PAGE -->
+        <section class="page" id="pageScan">
+          <div class="card">
+            <h2 style="margin:0 0 10px; font-size:16px;">فحص الباركود بالكاميرا</h2>
+
+            <div class="scanArea">
+              <div id="reader"></div>
+              <div class="scanOverlay" id="scanOverlay" aria-hidden="true">
+                <div class="scanFrame"></div>
+                <div class="laser"></div>
+              </div>
+            </div>
+
+            <div class="row" style="margin-top:12px;">
+              <button class="btn primary" id="startScan" type="button">تشغيل</button>
+              <button class="btn" id="stopScan" type="button">إيقاف</button>
+              <button class="btn" id="toggleManual" type="button">إدخال يدوي</button>
+              <button class="btn success admin-only" id="scanToAdd" type="button" style="display:none;">
+                مسح للإدارة (تعبئة الباركود)
+              </button>
+            </div>
+
+            <div id="manualBox" style="display:none; margin-top:10px;">
+              <div class="field">
+                <label>إدخال يدوي (باركود/اسم)</label>
+                <input id="manualCode" placeholder="629100... أو حليب" />
+              </div>
+              <div class="row">
+                <button class="btn success" id="manualOpenCart" type="button">فتح اختيار المنتج</button>
+              </div>
+              <p class="hint">الإدخال اليدوي يطلب منك تحديد موقعك ثم يفتح نافذة تحديد الكمية.</p>
+            </div>
+
+            <p class="hint">في وضع المستخدم: المسح ➜ تحديد موقعك ➜ نافذة تحديد كمية ➜ إضافة للعربة ➜ فاتورة.</p>
+          </div>
+
+          <div class="card">
+            <h2 style="margin:0 0 10px; font-size:16px;">النتيجة</h2>
+            <div class="scanResult" id="scanResult">لا يوجد قراءة بعد.</div>
+          </div>
+        </section>
+
+        <!-- BILL PAGE -->
+        <section class="page" id="pageBill">
+          <div class="card">
+            <h2 style="margin:0 0 10px; font-size:16px;">الفاتورة</h2>
+
+            <div style="overflow:auto; border-radius:12px;">
+              <table class="table" id="billTable">
+                <thead>
+                  <tr>
+                    <th>المنتج</th>
+                    <th>السعر</th>
+                    <th>الكمية</th>
+                    <th>الإجمالي</th>
+                    <th>تحكم</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <div class="billSummaryBar">
+              <div class="summaryItem">
+                <span class="summaryLabel">عدد الأصناف</span>
+                <strong id="billCount">0</strong>
+              </div>
+              <div class="summaryItem total">
+                <span class="summaryLabel">المجموع</span>
+                <strong id="billTotal">0.00</strong>
+              </div>
+            </div>
+
+            <div class="row" style="margin-top:12px;">
+              <button class="btn" id="continueShopping" type="button">متابعة التسوق (كاميرا)</button>
+              <button class="btn" id="backToMap" type="button">العودة للخريطة</button>
+              <button class="btn danger" id="clearBill" type="button">تفريغ الفاتورة</button>
+            </div>
+
+            <hr class="divider">
+
+            <h2 style="margin:0 0 10px; font-size:16px;">الدفع (محاكاة)</h2>
+            <div class="row">
+              <button class="btn success" id="payCash" type="button">دفع نقدًا</button>
+              <button class="btn primary" id="payCard" type="button">دفع بطاقة</button>
+            </div>
+            <p class="hint">الدفع الحقيقي يحتاج بوابة دفع + سيرفر.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="main.js" defer></script>
+  <div id="recaptcha-container"></div>
+  </body>
+</html>
